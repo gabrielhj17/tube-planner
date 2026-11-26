@@ -177,7 +177,13 @@
     const S = NET.stations;
     const t0 = Math.floor(Date.now() / 60000) * 60000;
     const rides = j.legs.filter((l) => l.type === "ride");
-    const chips = rides.map((l) => `<span class="chip" style="background:${colour(l.line)};color:${textOn(colour(l.line))}">${esc(l.line)}</span>`).join("");
+    const chips = rides.map((l) => {
+      const c = colour(l.line), ink = textOn(c);
+      return `<span class="chip" style="background:${c};color:${ink}">${esc(l.line)}${l.bound ? `<span class="cb">${esc(l.bound)}</span>` : ""}</span>`;
+    }).join("");
+    const onTrain = rides.reduce((a, l) => a + Math.max(1, Math.round(l.arr) - Math.round(l.dep)), 0);
+    const changing = rides.reduce((a, l) => a + (l.change || 0), 0);
+    const walking = j.legs.filter((l) => l.type === "walk").reduce((a, l) => a + l.mins, 0);
 
     let legsHTML = "";
     j.legs.forEach((l, i) => {
@@ -218,9 +224,10 @@
 
     main.innerHTML = `
       <div class="card">
-        <div class="summary"><span class="big">${clock(t0, 0)} → ${clock(t0, j.minutes)}</span></div>
-        <div class="meta2">${j.minutes} min · ${j.changes === 0 ? "no changes" : j.changes + " change" + (j.changes > 1 ? "s" : "")}
-          · includes ~${fmtMin(j.waitTotal)} min average wait</div>
+        <div class="summary"><span class="big">${j.minutes} min</span>
+          <span class="eta">Est. arrival <b>${clock(t0, j.minutes)}</b></span></div>
+        <div class="meta2">Leave ${clock(t0, 0)} · arrive ${clock(t0, j.minutes)} · ${j.changes === 0 ? "no changes" : j.changes + " change" + (j.changes > 1 ? "s" : "")}</div>
+        <div class="meta2">~${fmtMin(j.waitTotal)} min avg wait · ${onTrain} min on the train${changing >= 1 ? ` · ~${fmtMin(changing)} min changing` : ""}${walking ? ` · ~${walking} min walking` : ""}</div>
         <div class="chips">${chips}</div>
       </div>
       <div class="card"><ul class="legs">${legsHTML}</ul>
