@@ -21,10 +21,29 @@
   const JUBILEE_NS = new Set(["Stanmore", "Canons Park", "Queensbury", "Kingsbury", "Wembley Park", "Neasden",
     "Dollis Hill", "Willesden Green", "Kilburn", "West Hampstead", "Finchley Road", "Swiss Cottage",
     "St. John's Wood", "Baker Street"]);
+  // Sub-surface lines: labels depend on the section of line (from TfL live-arrival pages)
+  const BY_TERMINUS = {
+    District: { E: ["Upminster", "Edgware Road"], W: ["Wimbledon", "Richmond", "Ealing Broadway"] },
+    "Hammersmith & City": { E: ["Barking"], W: ["Hammersmith"] },
+  };
+  const CIRCLE_BRANCH = new Set(["Hammersmith", "Goldhawk Road", "Shepherd's Bush Market", "Wood Lane",
+    "Latimer Road", "Ladbroke Grove", "Westbourne Park", "Royal Oak"]); // towards Edgware Road = Eastbound
+  const CIRCLE_X = new Set(["Edgware Road", "Baker Street", "Great Portland Street",
+    "Euston Square", "King's Cross St. Pancras", "Farringdon", "Barbican", "Moorgate", "Liverpool Street",
+    "Tower Hill", "Monument", "Cannon Street", "Mansion House", "Blackfriars", "Temple", "Embankment",
+    "Westminster", "St. James's Park", "Victoria", "Sloane Square", "South Kensington", "Gloucester Road"]);
+  const CIRCLE_Y = new Set(["Bayswater", "Notting Hill Gate", "High Street Kensington"]); // north = Eastbound
+  const MET_EW = new Set(["Great Portland Street", "Euston Square", "King's Cross St. Pancras", "Farringdon",
+    "Barbican", "Moorgate", "Liverpool Street", "Aldgate", "Rayners Lane", "Eastcote", "Ruislip Manor",
+    "Ruislip", "Ickenham", "Hillingdon", "Uxbridge"]);
+  const MET_NORTH = ["Amersham", "Chesham", "Watford", "Uxbridge"];
   // Real through-services at junctions whose geometry looks like a reversal
   const ALLOWED_TURNS = [["Mildmay", "Shepherd's Bush", "Willesden Junction", "Kensal Rise"]];
   // Junction moves no train makes even though the geometry looks fine
-  const BLOCKED_TURNS = [["Northern", "Elephant & Castle", "Kennington", "Nine Elms"]];
+  const BLOCKED_TURNS = [["Northern", "Elephant & Castle", "Kennington", "Nine Elms"],
+    // Edgware Road District trains only run to/from Wimbledon
+    ["District", "West Kensington", "Earl's Court", "High Street Kensington"],
+    ["District", "Kensington (Olympia)", "Earl's Court", "High Street Kensington"]];
 
   function Router(net) {
     this.net = net;
@@ -181,35 +200,40 @@
     }
     if (!goal) return null;
 
-    // Reconstruct
+    // Reconstruct, keeping elapsed minutes at each state
     const chain = [];
-    for (let k = goal; k; k = back.get(k)[0]) chain.push([k, back.get(k)[1]]);
+    for (let k = goal; k; k = back.get(k)[0]) chain.push([k, back.get(k)[1], best.get(k)[1]]);
     chain.reverse();
     const S = this.net.stations;
     const legs = [];
-    let cur = null;
-    for (const [k, info] of chain) {
-      if (!info) continue;
+    let cur = null, prevT = 0;
+    for (const [k, info, t] of chain) {
+      if (!info) { prevT = t; continue; }
       const s = +k.split(",")[1];
       if (info.board) {
-        cur = { type: "ride", line: info.board, stops: [s], mins: 0, wait: lines[info.board].w };
+        const w = lines[info.board].w;
+        cur = { type: "ride", line: info.board, stops: [s], mins: 0, wait: w,
+          change: Math.max(0, Math.round((t - prevT - w) * 10) / 10), start: prevT, dep: t };
       } else if (info.ride != null) {
-        cur.stops.push(s); cur.mins += info.ride;
+        cur.stops.push(s); cur.mins += info.ride; cur.arr = t;
       } else if (info.alight) {
         if (cur && cur.stops.length > 1) legs.push(cur);
         cur = null;
       } else if (info.walk != null) {
         const from = +back.get(k)[0].split(",")[1];
         if (S[from].n !== S[s].n || info.walk > 0) {
-          legs.push({ type: "walk", from, to: s, mins: info.walk, sameName: S[from].n === S[s].n });
+          legs.push({ type: "walk", from, to: s, mins: info.walk, sameName: S[from].n === S[s].n, start: prevT, dep: prevT, arr: t });
         }
       }
+      prevT = t;
     }
     for (const l of legs) {
       if (l.type === "ride") {
         l.from = l.stops[0]; l.to = l.stops[l.stops.length - 1];
         l.towards = this.towards(l.stops, l.line);
-        l.bound = this.bound(l.stops, l.line);
+        // Circle trains loop round to terminate at Edgware Road
+        if (l.line === "Circle" && !l.towards.length) l.towards = ["Edgware Road"];
+        l.bound = this.bound(l.stops, l.line, l.towards);
         l.next = l.stops[1];
         l.mins = Math.round(l.mins);
       }
@@ -218,19 +242,18 @@
     return {
       from: fromName, to: toName, legs,
       minutes: Math.round(best.get(goal)[1]),
+      waitTotal: legs.reduce((a, l) => a + (l.wait || 0), 0),
       changes: Math.max(0, rides.length - 1),
     };
   };
 
-  /** Platform direction (e.g. "Southbound") for lines with consistent signage, else null. */
-  Router.prototype.bound = function (stops, line) {
-    const b = BOUNDS[line];
-    if (!b) return null;
+  /** Distance (stops) along `line` from each named anchor; cached. */
+  Router.prototype.anchorDist = function (line, names) {
     const S = this.net.stations;
-    if (!this._lineDist) this._lineDist = {};
-    if (!this._lineDist[line]) {
-      // per-anchor BFS distance (in stops) along this line only
-      this._lineDist[line] = b[2].map((name) => {
+    const key = line + "|" + names.join(",");
+    this._ad = this._ad || {};
+    if (!this._ad[key]) {
+      this._ad[key] = names.map((name) => {
         const d = new Map(), q = [];
         S.forEach((st, i) => { if (st.n === name && this.lineAt[i].has(line)) { d.set(i, 0); q.push(i); } });
         while (q.length) {
@@ -240,16 +263,52 @@
         return d;
       });
     }
+    return this._ad[key];
+  };
+
+  /** true if the first hop of `stops` moves towards any of the anchors, null if unknown */
+  Router.prototype.headingTo = function (stops, line, names) {
     let toward = false, known = false;
-    for (const d of this._lineDist[line]) {
+    for (const d of this.anchorDist(line, names)) {
       const x = d.get(stops[0]), y = d.get(stops[1]);
       if (x == null || y == null) continue;
       known = true;
       if (y < x) toward = true;
     }
-    if (!known) return null;
-    if (line === "Jubilee" && JUBILEE_NS.has(S[stops[0]].n)) return toward ? "Southbound" : "Northbound";
-    return toward ? b[0] : b[1];
+    return known ? toward : null;
+  };
+
+  /** Platform direction (e.g. "Southbound") as signed at the boarding station, or null. */
+  Router.prototype.bound = function (stops, line, towards) {
+    const S = this.net.stations;
+    const here = S[stops[0]].n;
+    const [ax, ay] = this.xy[stops[0]], [bx, by] = this.xy[stops[1]];
+    const pick = (cond, yes, no) => (cond == null ? null : cond ? yes : no);
+
+    if (BOUNDS[line]) {
+      const b = BOUNDS[line];
+      const t = this.headingTo(stops, line, b[2]);
+      if (line === "Jubilee" && JUBILEE_NS.has(here)) return pick(t, "Southbound", "Northbound");
+      return pick(t, b[0], b[1]);
+    }
+    if (BY_TERMINUS[line]) {
+      const m = BY_TERMINUS[line];
+      const e = towards.some((n) => m.E.includes(n)), w = towards.some((n) => m.W.includes(n));
+      return e && !w ? "Eastbound" : w && !e ? "Westbound" : null;
+    }
+    if (line === "Circle") {
+      if (CIRCLE_Y.has(here)) return by > ay ? "Eastbound" : "Westbound";
+      const onBranch = CIRCLE_BRANCH.has(here) || (here === "Paddington" && this.lineAt[stops[0]].has("Hammersmith & City"));
+      if (onBranch) return pick(this.headingTo(stops, line, ["Edgware Road"]), "Eastbound", "Westbound");
+      if (here === "Paddington") return by > ay ? "Eastbound" : "Westbound"; // west side of the loop
+      if (CIRCLE_X.has(here)) return bx > ax ? "Eastbound" : "Westbound";
+      return null;
+    }
+    if (line === "Metropolitan") {
+      if (MET_EW.has(here)) return bx > ax ? "Eastbound" : "Westbound";
+      return pick(this.headingTo(stops, line, MET_NORTH), "Northbound", "Southbound");
+    }
+    return null;
   };
 
   /** Termini a train could be heading for, beyond the end of a ride. */

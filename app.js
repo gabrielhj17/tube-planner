@@ -23,6 +23,12 @@
     const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
     return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? "#111" : "#fff";
   }
+  const clock = (t0, mins) => new Date(t0 + Math.round(mins) * 60000)
+    .toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const fmtMin = (m) => {
+    const r = Math.round(m * 2) / 2;
+    return (Math.floor(r) || (r % 1 ? "" : "0")) + (r % 1 ? "½" : "");
+  };
   function lineLabel(l) {
     const m = NET.lines[l].m;
     if (m === "overground") return l + " line";
@@ -169,8 +175,7 @@
     store.set("recentTrips", recentTrips);
 
     const S = NET.stations;
-    const arrive = new Date(Date.now() + j.minutes * 60000);
-    const hhmm = arrive.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const t0 = Math.floor(Date.now() / 60000) * 60000;
     const rides = j.legs.filter((l) => l.type === "ride");
     const chips = rides.map((l) => `<span class="chip" style="background:${colour(l.line)};color:${textOn(colour(l.line))}">${esc(l.line)}</span>`).join("");
 
@@ -180,10 +185,11 @@
       const isFirst = i === 0;
       const prev = j.legs[i - 1];
       // station row (skip if previous walk already ended here with a within-station change)
+      const tm = `<span class="tm">${l.type === "ride" ? "dep " + clock(t0, l.dep) : clock(t0, l.dep)}</span>`;
       if (isFirst || l.type === "ride" || !(prev && prev.type === "ride")) {
-        legsHTML += `<li class="leg"><div class="rail ${l.type === "walk" ? "walk" : ""}" style="--c:${c}"><div class="dot"></div></div><div class="stn">${esc(S[l.from].n)}</div></li>`;
+        legsHTML += `<li class="leg"><div class="rail ${l.type === "walk" ? "walk" : ""}" style="--c:${c}"><div class="dot"></div></div><div class="stn"><span>${esc(S[l.from].n)}</span>${tm}</div></li>`;
       } else {
-        legsHTML += `<li class="leg"><div class="rail walk" style="--c:${c}"><div class="dot" style="--c:${colour(prev.line)}"></div></div><div class="stn">${esc(S[l.from].n)}</div></li>`;
+        legsHTML += `<li class="leg"><div class="rail walk" style="--c:${c}"><div class="dot" style="--c:${colour(prev.line)}"></div></div><div class="stn"><span>${esc(S[l.from].n)}</span>${tm}</div></li>`;
       }
       let body;
       if (l.type === "ride") {
@@ -192,7 +198,9 @@
         const lc = colour(l.line);
         const plat = l.bound ? `<span class="bound" style="background:${lc};color:${textOn(lc)}">${esc(l.bound)}</span>` : "";
         body = `<span class="ln">${esc(lineLabel(l.line))}</span>${plat}<br>${tw ? tw.trim().replace(/^towards/, "Towards") + "<br>" : ""}` +
-          `<span class="nx">Next stop: ${esc(S[l.next].n)}</span><br>${n} stop${n === 1 ? "" : "s"} · ${l.mins} min`;
+          `<span class="nx">Next stop: ${esc(S[l.next].n)}</span><br>` +
+          `Avg wait ~${fmtMin(l.wait)} min${l.change >= 1 ? ` · ~${fmtMin(l.change)} min to change platform` : ""}<br>` +
+          `${n} stop${n === 1 ? "" : "s"} · ${Math.max(1, Math.round(l.arr) - Math.round(l.dep))} min on the train`;
         if (n > 1) {
           body += `<br><button class="more" data-i="${i}">Show stops</button><ul class="stops" id="stops${i}" hidden>` +
             l.stops.slice(1, -1).map((s) => `<li>${esc(S[s].n)}</li>`).join("") + `</ul>`;
@@ -206,16 +214,17 @@
     });
     const last = j.legs[j.legs.length - 1];
     const lc = last.type === "ride" ? colour(last.line) : "var(--muted)";
-    legsHTML += `<li class="leg"><div class="rail" style="--c:transparent"><div class="dot" style="--c:${lc}"></div></div><div class="stn">${esc(S[last.to].n)}</div></li>`;
+    legsHTML += `<li class="leg"><div class="rail" style="--c:transparent"><div class="dot" style="--c:${lc}"></div></div><div class="stn"><span>${esc(S[last.to].n)}</span><span class="tm">arr ${clock(t0, j.minutes)}</span></div></li>`;
 
     main.innerHTML = `
       <div class="card">
-        <div class="summary"><span class="big">${j.minutes} min</span>
-          <span class="meta">${j.changes === 0 ? "No changes" : j.changes + " change" + (j.changes > 1 ? "s" : "")} · arrive ~${hhmm}</span></div>
+        <div class="summary"><span class="big">${clock(t0, 0)} → ${clock(t0, j.minutes)}</span></div>
+        <div class="meta2">${j.minutes} min · ${j.changes === 0 ? "no changes" : j.changes + " change" + (j.changes > 1 ? "s" : "")}
+          · includes ~${fmtMin(j.waitTotal)} min average wait</div>
         <div class="chips">${chips}</div>
       </div>
       <div class="card"><ul class="legs">${legsHTML}</ul>
-        <div class="note">Times include an average wait for each train. Check TfL status for closures before you travel.</div></div>
+        <div class="note">Times assume you leave now and use average waits, not live departures. Check TfL status for closures before you travel.</div></div>
       <div class="card" id="mapwrap"><svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
         <button class="mapbtn" id="fitBtn">Fit route</button></div>`;
     main.querySelectorAll("button.more").forEach((b) => {

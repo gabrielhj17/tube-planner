@@ -48,7 +48,7 @@
   main { padding: 14px 14px 30px; max-width: 640px; margin: 0 auto; }
   .card { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); padding: 16px; margin-bottom: 12px; }
   .summary { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-  .summary .big { font-size: 34px; font-weight: 750; letter-spacing: -.02em; }
+  .summary .big { font-variant-numeric: tabular-nums; font-size: 34px; font-weight: 750; letter-spacing: -.02em; }
   .summary .meta { color: var(--muted); font-size: 15px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; }
@@ -59,7 +59,10 @@
   .rail::before { content: ""; position: absolute; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--c); }
   .rail.walk::before { width: 0; border-left: 3px dotted var(--muted); background: none; }
   .dot { position: relative; z-index: 1; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 3px solid var(--c); margin-top: 3px; }
-  .stn { font-weight: 650; font-size: 17px; padding-bottom: 6px; }
+  .stn { font-weight: 650; font-size: 17px; padding-bottom: 6px; display: flex; gap: 10px; align-items: baseline; }
+  .stn span:first-child { flex: 1; }
+  .stn .tm { font-weight: 600; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .meta2 { color: var(--muted); font-size: 15px; margin-top: 4px; }
   .body { padding: 2px 0 16px; color: var(--muted); font-size: 15px; line-height: 1.4; }
   .body .ln { color: var(--ink); font-weight: 600; }
   .body .bound { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 6px; font-size: 13px; font-weight: 700; vertical-align: 1px; }
