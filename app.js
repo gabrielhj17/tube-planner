@@ -189,7 +189,10 @@
       if (l.type === "ride") {
         const n = l.stops.length - 1;
         const tw = l.towards && l.towards.length ? ` towards ${esc(l.towards.slice(0, 3).join(" / "))}` : "";
-        body = `<span class="ln">${esc(lineLabel(l.line))}</span>${tw}<br>${n} stop${n === 1 ? "" : "s"} · ${l.mins} min`;
+        const lc = colour(l.line);
+        const plat = l.bound ? `<span class="bound" style="background:${lc};color:${textOn(lc)}">${esc(l.bound)}</span>` : "";
+        body = `<span class="ln">${esc(lineLabel(l.line))}</span>${plat}<br>${tw ? tw.trim().replace(/^towards/, "Towards") + "<br>" : ""}` +
+          `<span class="nx">Next stop: ${esc(S[l.next].n)}</span><br>${n} stop${n === 1 ? "" : "s"} · ${l.mins} min`;
         if (n > 1) {
           body += `<br><button class="more" data-i="${i}">Show stops</button><ul class="stops" id="stops${i}" hidden>` +
             l.stops.slice(1, -1).map((s) => `<li>${esc(S[s].n)}</li>`).join("") + `</ul>`;

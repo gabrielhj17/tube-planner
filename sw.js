@@ -1,6 +1,6 @@
 /* Service worker: saves the whole app on the phone so it runs with no signal.
    Bump VERSION whenever you change any file, so phones pick up the update. */
-const VERSION = "tube-v1";
+const VERSION = "tube-v2";
 const ASSETS = [
   "./",
   "./index.html",

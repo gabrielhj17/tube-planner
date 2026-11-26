@@ -6,8 +6,25 @@
   const REVERSAL_COS = -0.3;   // sharper turn than this at a junction = different train
   // Common intermediate destinations shown on trains (where loops hide a terminus)
   const MID_TERMINI = { Central: ["Hainault", "Woodford"] };
+  // Platform direction labels, only for lines whose TfL signage is consistent.
+  // [label when heading towards the anchors, opposite label, anchor stations]
+  const BOUNDS = {
+    Bakerloo: ["Northbound", "Southbound", ["Harrow & Wealdstone"]],
+    Victoria: ["Northbound", "Southbound", ["Walthamstow Central"]],
+    Northern: ["Northbound", "Southbound", ["Edgware", "High Barnet", "Mill Hill East"]],
+    Central: ["Eastbound", "Westbound", ["Epping", "Hainault"]],
+    Piccadilly: ["Eastbound", "Westbound", ["Cockfosters"]],
+    "Elizabeth line": ["Eastbound", "Westbound", ["Shenfield", "Abbey Wood"]],
+    Jubilee: ["Eastbound", "Westbound", ["Stratford"]],
+  };
+  // Jubilee stations signed Northbound/Southbound rather than Eastbound/Westbound
+  const JUBILEE_NS = new Set(["Stanmore", "Canons Park", "Queensbury", "Kingsbury", "Wembley Park", "Neasden",
+    "Dollis Hill", "Willesden Green", "Kilburn", "West Hampstead", "Finchley Road", "Swiss Cottage",
+    "St. John's Wood", "Baker Street"]);
   // Real through-services at junctions whose geometry looks like a reversal
   const ALLOWED_TURNS = [["Mildmay", "Shepherd's Bush", "Willesden Junction", "Kensal Rise"]];
+  // Junction moves no train makes even though the geometry looks fine
+  const BLOCKED_TURNS = [["Northern", "Elephant & Castle", "Kennington", "Nine Elms"]];
 
   function Router(net) {
     this.net = net;
@@ -36,6 +53,11 @@
     }
     this.allowed = new Set();
     const byName = (n) => S.map((s, i) => (s.n === n ? i : -1)).filter((i) => i >= 0);
+    this.blocked = new Set();
+    for (const [l, a, b, c] of BLOCKED_TURNS)
+      for (const x of byName(a)) for (const y of byName(b)) for (const z of byName(c)) {
+        this.blocked.add(`${l}|${x}|${y}|${z}`); this.blocked.add(`${l}|${z}|${y}|${x}`);
+      }
     for (const [l, a, b, c] of ALLOWED_TURNS)
       for (const x of byName(a)) for (const y of byName(b)) for (const z of byName(c)) {
         this.allowed.add(`${l}|${x}|${y}|${z}`); this.allowed.add(`${l}|${z}|${y}|${x}`);
@@ -65,6 +87,7 @@
 
   Router.prototype.isReversal = function (prev, s, t, line) {
     if (line && !this.junction.has(s + "|" + line)) return false;
+    if (line && this.blocked.has(`${line}|${prev}|${s}|${t}`)) return true;
     if (line && this.allowed.has(`${line}|${prev}|${s}|${t}`)) return false;
     const [px, py] = this.xy[prev], [sx, sy] = this.xy[s], [tx, ty] = this.xy[t];
     const ax = sx - px, ay = sy - py, bx = tx - sx, by = ty - sy;
@@ -186,6 +209,8 @@
       if (l.type === "ride") {
         l.from = l.stops[0]; l.to = l.stops[l.stops.length - 1];
         l.towards = this.towards(l.stops, l.line);
+        l.bound = this.bound(l.stops, l.line);
+        l.next = l.stops[1];
         l.mins = Math.round(l.mins);
       }
     }
@@ -195,6 +220,36 @@
       minutes: Math.round(best.get(goal)[1]),
       changes: Math.max(0, rides.length - 1),
     };
+  };
+
+  /** Platform direction (e.g. "Southbound") for lines with consistent signage, else null. */
+  Router.prototype.bound = function (stops, line) {
+    const b = BOUNDS[line];
+    if (!b) return null;
+    const S = this.net.stations;
+    if (!this._lineDist) this._lineDist = {};
+    if (!this._lineDist[line]) {
+      // per-anchor BFS distance (in stops) along this line only
+      this._lineDist[line] = b[2].map((name) => {
+        const d = new Map(), q = [];
+        S.forEach((st, i) => { if (st.n === name && this.lineAt[i].has(line)) { d.set(i, 0); q.push(i); } });
+        while (q.length) {
+          const c = q.shift();
+          for (const [t, l] of this.adj[c]) if (l === line && !d.has(t)) { d.set(t, d.get(c) + 1); q.push(t); }
+        }
+        return d;
+      });
+    }
+    let toward = false, known = false;
+    for (const d of this._lineDist[line]) {
+      const x = d.get(stops[0]), y = d.get(stops[1]);
+      if (x == null || y == null) continue;
+      known = true;
+      if (y < x) toward = true;
+    }
+    if (!known) return null;
+    if (line === "Jubilee" && JUBILEE_NS.has(S[stops[0]].n)) return toward ? "Southbound" : "Northbound";
+    return toward ? b[0] : b[1];
   };
 
   /** Termini a train could be heading for, beyond the end of a ride. */
